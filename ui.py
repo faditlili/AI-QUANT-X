@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 import config
+import brain
 
 router = APIRouter()
 _DIR = os.path.dirname(os.path.abspath(__file__))
@@ -218,7 +219,7 @@ async def pro_system(request: Request):
         "symbols": len(config.SYMBOLS), "scan_every": config.SCAN_INTERVAL_SECONDS,
         "storage": db.storage_info(), "integrity": db.integrity_report(),
         "telegram": bool(config.TELEGRAM_TOKEN and config.TELEGRAM_ADMIN_ID),   # configured only: no token is ever sent to the browser
-        "risk": {"per_trade": config.RISK_PER_TRADE_PCT, "portfolio": config.MAX_PORTFOLIO_RISK_PCT,
+        "risk": {"per_trade": config.RISK_PER_TRADE_PCT, "per_trade_cap": round(brain.max_risk_pct(), 2), "portfolio": config.MAX_PORTFOLIO_RISK_PCT,
                  "daily_limit": config.DAILY_LOSS_LIMIT_PCT, "max_drawdown": config.MAX_DRAWDOWN_PCT,
                  "max_positions": config.MAX_OPEN_POSITIONS},
         "auto": {"strategy": db.get_state("auto_strategy"), "rsi": db.get_state("auto_rsi"), "ema": db.get_state("auto_ema")},
