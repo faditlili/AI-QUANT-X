@@ -287,7 +287,8 @@
       "logout_all": "End all sessions",
       "logout_all_x": "Use this if a device or link with access may have been lost or shared.",
       "logout_q": "Sign out of this device?",
-      "logout_all_q": "This signs every device out, including this one. Continue?"
+      "logout_all_q": "This signs every device out, including this one. Continue?",
+      "per_trade_cap": "Effective cap (daily-limit aware)"
     },
     ar: {
       "nav_overview": "الرئيسية",
@@ -575,7 +576,8 @@
       "logout_all": "إنهاء كل الجلسات",
       "logout_all_x": "استخدم هذا إذا شككت أن جهازاً أو رابط دخول قد ضاع أو شورك.",
       "logout_q": "هل تريد تسجيل الخروج من هذا الجهاز؟",
-      "logout_all_q": "هذا سيسجّل خروج كل الأجهزة، بما فيها هذا الجهاز. متابعة؟"
+      "logout_all_q": "هذا سيسجّل خروج كل الأجهزة، بما فيها هذا الجهاز. متابعة؟",
+      "per_trade_cap": "السقف الفعلي (مرتبط بالحد اليومي)"
     }
   };
   (window.__mods = window.__mods || []).push("i18n");
