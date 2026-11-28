@@ -14,6 +14,7 @@ def _b(text):
     return _NUM.sub(lambda m: _LRI + m.group(0) + _PDI, str(text))
 
 import config
+from brain import max_risk_pct
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
 
@@ -102,12 +103,15 @@ class TelegramNotifier:
     async def cmd_risk(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not await self._guard(update): return
         r = self.engine.risk.get_risk_status()
+        cap = max_risk_pct()
+        cap_line = f"سقف الصفقة الفعلي: {cap:.2f}% (نصف حد الخسارة اليومي كحد أقصى)\n" if cap < config.RISK_PER_TRADE_PCT else ""
         await update.effective_message.reply_text(_b(
             f"🛡️ تقرير المخاطر:\n"
             f"الرصيد الحالي: {r['equity']:.2f}\n"
             f"المخاطرة المفتوحة: {r['open_risk']:.2f} / {r['risk_cap']:.2f} (المتبقي {r['risk_remaining']:.2f})\n"
             f"تغير اليوم: {r['daily_change']:+.2f}\n"
-            f"حد الخسارة اليومي: {r['daily_loss_limit']:.2f}"
+            f"حد الخسارة اليومي: {r['daily_loss_limit']:.2f}\n"
+            + cap_line
         ))
 
     async def cmd_history(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
