@@ -48,7 +48,7 @@
           kv(Q.t("age"), ml.age_hours == null ? "-" : ml.age_hours.toFixed(1) + Q.t("hours")) + kv(Q.t("trades"), ml.rows) + "</div>" : ""));
 
       Q.paint("tl-h3", Q.head("shield", Q.t("risk_cfg"), null));
-      Q.paint("tl-rk", '<div class="kv" style="margin-top:0">' + kv(Q.t("per_trade"), rk.per_trade + "%") + kv(Q.t("portfolio"), rk.portfolio + "%") + kv(Q.t("daily_limit"), rk.daily_limit + "%") + kv(Q.t("max_dd"), rk.max_drawdown + "%") + kv(Q.t("max_pos"), rk.max_positions) + "</div>");
+      Q.paint("tl-rk", '<div class="kv" style="margin-top:0">' + kv(Q.t("per_trade"), rk.per_trade + "%") + (rk.per_trade_cap != null && rk.per_trade_cap < rk.per_trade ? kv(Q.t("per_trade_cap"), rk.per_trade_cap + "%") : "") + kv(Q.t("portfolio"), rk.portfolio + "%") + kv(Q.t("daily_limit"), rk.daily_limit + "%") + kv(Q.t("max_dd"), rk.max_drawdown + "%") + kv(Q.t("max_pos"), rk.max_positions) + "</div>");
     },
     backtest: async function () {
       var btn = Q.$("bt-go"), out = Q.$("bt-out");
