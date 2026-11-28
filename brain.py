@@ -15,24 +15,39 @@ def _parse_time(value):
         return None
 
 
+def max_risk_pct():
+    """Hard ceiling on any single trade's planned risk (percent of equity), independent of Kelly's own history.
+
+    A single trade must never alone be able to exceed the day's loss budget (DAILY_LOSS_LIMIT_PCT): with the
+    old fixed 3.5% ceiling and the default 3% daily limit, one stop-loss could already use ~117% of the whole
+    day's budget by itself (observed in practice: a single loss used 119%, then 144%, of the daily limit).
+    Capping at half of DAILY_LOSS_LIMIT_PCT means it now takes at least two max-risk losses in a row to halt
+    the day, which is what a daily loss *limit* is supposed to mean. This is computed fresh every call, so it
+    stays correct even if DAILY_LOSS_LIMIT_PCT or RISK_PER_TRADE_PCT are changed later (e.g. via env vars).
+    """
+    return min(config.RISK_PER_TRADE_PCT * 1.75, 3.5, config.DAILY_LOSS_LIMIT_PCT / 2)
+
+
 def kelly_risk_pct(net_pnls):
     """Half-Kelly risk per trade in percent, from the most recent net P&L values (newest first).
 
-    Used by BOTH the live risk manager and the backtester. Returns the configured fixed risk until
-    there is a meaningful sample. Never above RISK_PER_TRADE_PCT*1.75 / 3.5 and never below 0.5.
+    Used by BOTH the live risk manager and the backtester. Returns the configured fixed risk (capped by
+    max_risk_pct()) until there is a meaningful sample. Never above max_risk_pct() and never below the floor.
     Break-even trades are neither wins nor losses.
     """
     vals = [float(x) for x in net_pnls][:100]
+    cap = max_risk_pct()
+    floor = min(0.5, cap)        # if an operator sets an unusually tight daily limit, the floor must not exceed the cap
     if len(vals) < config.BRAIN_MIN_TRADES:
-        return config.RISK_PER_TRADE_PCT
+        return min(config.RISK_PER_TRADE_PCT, cap)
     wins = [v for v in vals if v > 0]
     losses = [v for v in vals if v < 0]
     if not wins or not losses:
-        return 0.5 if not wins else min(config.RISK_PER_TRADE_PCT, 3.5)
+        return floor if not wins else cap
     win_rate = len(wins) / len(vals)
     payoff = (sum(wins) / len(wins)) / (abs(sum(losses)) / len(losses))
     kelly = win_rate - (1 - win_rate) / payoff
-    return max(0.5, min(kelly / 2 * 100, 3.5, config.RISK_PER_TRADE_PCT * 1.75))
+    return max(floor, min(kelly / 2 * 100, cap))
 
 
 def strategy_healthy(trades, strategy_name, now=None):
