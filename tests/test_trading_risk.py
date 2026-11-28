@@ -1,6 +1,7 @@
 import json
 import time
 import unittest
+from unittest import mock
 
 import _env  # noqa: F401
 import accounting as A
@@ -143,17 +144,17 @@ class RiskManagerRules(unittest.TestCase):
 
     def test_blocks_when_remaining_budget_is_tiny(self):
         db, tr = make_trader(5000)                                   # cash is not the binding limit here
-        old = config.RISK_PER_TRADE_PCT
-        try:
-            config.RISK_PER_TRADE_PCT = 6.0                          # 300 per trade, cap is 500
-            self.assertTrue(open_pos(tr, "AUSDT", atr=10.0)["success"])
+        # Forces a high desired per-trade risk (6%) to exercise the PORTFOLIO-level clamp independently of
+        # Kelly's own daily-limit-aware ceiling (brain.max_risk_pct, tested separately in
+        # test_risk_daily_alignment.py) — the two caps are different layers and this test is only about the one
+        # that truncates a trade to whatever portfolio risk budget remains (here ~500 = 10% of 5000).
+        with mock.patch.object(tr.risk.brain, "get_dynamic_risk", return_value=6.0):
+            self.assertTrue(open_pos(tr, "AUSDT", atr=10.0)["success"])     # 300 per trade, cap is 500
             r = open_pos(tr, "BUSDT", side="SHORT", atr=10.0)
             self.assertTrue(r["success"], r)                         # gets only what is left (~200), not 300
             self.assertLessEqual(r["position"]["risk_amount"], 500 - 300 + 1e-6 + 5)
             r = open_pos(tr, "CUSDT", atr=10.0)
             self.assertFalse(r["success"])
-        finally:
-            config.RISK_PER_TRADE_PCT = old
         port = db.get_portfolio()
         self.assertLessEqual(port["open_risk"], port["equity"] * 0.10 + 1e-9)
 
@@ -237,10 +238,12 @@ class RiskManagerRules(unittest.TestCase):
         self.assertFalse(open_pos(tr, source="futures")["success"])
 
     def test_dynamic_kelly_never_exceeds_configured_ceiling_and_counts_zero_pnl_correctly(self):
-        from brain import kelly_risk_pct
-        self.assertEqual(kelly_risk_pct([1.0] * 5), config.RISK_PER_TRADE_PCT)         # too small a sample
+        from brain import kelly_risk_pct, max_risk_pct
+        # Below BRAIN_MIN_TRADES, the baseline is the configured target risk, but it can never exceed the
+        # daily-limit-aware ceiling either (see test_risk_daily_alignment.py for that ceiling's own tests).
+        self.assertEqual(kelly_risk_pct([1.0] * 5), min(config.RISK_PER_TRADE_PCT, max_risk_pct()))
         v = kelly_risk_pct([2.0, -1.0] * 30)
-        self.assertLessEqual(v, config.RISK_PER_TRADE_PCT * 1.75)
+        self.assertLessEqual(v, max_risk_pct() + 1e-9)
         self.assertGreaterEqual(v, 0.5)
         self.assertEqual(kelly_risk_pct([-1.0, 0.0, 1.0] * 20) >= 0.5, True)
 
