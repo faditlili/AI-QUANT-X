@@ -288,7 +288,12 @@
       "logout_all_x": "Use this if a device or link with access may have been lost or shared.",
       "logout_q": "Sign out of this device?",
       "logout_all_q": "This signs every device out, including this one. Continue?",
-      "per_trade_cap": "Effective cap (daily-limit aware)"
+      "per_trade_cap": "Effective cap (daily-limit aware)",
+      "apply_tune": "Apply this",
+      "tune_applied": "Applied. The engine now uses this strategy only.",
+      "tune_revert": "Revert to defaults",
+      "tune_reverted": "Reverted. The engine is back to its configured strategies.",
+      "tune_not_active": "Auto-Tune was not active, nothing to revert."
     },
     ar: {
       "nav_overview": "الرئيسية",
@@ -577,7 +582,12 @@
       "logout_all_x": "استخدم هذا إذا شككت أن جهازاً أو رابط دخول قد ضاع أو شورك.",
       "logout_q": "هل تريد تسجيل الخروج من هذا الجهاز؟",
       "logout_all_q": "هذا سيسجّل خروج كل الأجهزة، بما فيها هذا الجهاز. متابعة؟",
-      "per_trade_cap": "السقف الفعلي (مرتبط بالحد اليومي)"
+      "per_trade_cap": "السقف الفعلي (مرتبط بالحد اليومي)",
+      "apply_tune": "تطبيق هذا",
+      "tune_applied": "تم التطبيق. المحرك يستخدم هذه الاستراتيجية فقط الآن.",
+      "tune_revert": "التراجع إلى الإعدادات الافتراضية",
+      "tune_reverted": "تم التراجع. المحرك عاد إلى استراتيجياته المضبوطة.",
+      "tune_not_active": "الضبط التلقائي لم يكن مفعّلاً، لا شيء للتراجع عنه."
     }
   };
   (window.__mods = window.__mods || []).push("i18n");
