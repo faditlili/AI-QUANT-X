@@ -179,6 +179,12 @@ class Database:
         with self.lock:
             self._put_state(self.conn, key, value)
 
+    def delete_state(self, key):
+        """Remove a state key entirely (distinct from set_state(key, None), which would store the literal
+        string "None" — a truthy value that callers checking `if db.get_state(...):` would misread as set)."""
+        with self.lock:
+            self.conn.execute("DELETE FROM state WHERE key=?", (key,))
+
     def refresh_daily_baseline(self):
         today = datetime.now(timezone.utc).date().isoformat()
         with self._tx() as c:
