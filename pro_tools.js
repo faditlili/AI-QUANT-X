@@ -12,7 +12,8 @@
         '<div class="sec">' + Q.head("chart", Q.t("backtest"), null) + '<div class="card"><div class="field"><input id="bt-sym" value="BTCUSDT" autocapitalize="characters" aria-label="symbol">' +
         '<select id="bt-str" aria-label="strategy"><option value="all">all</option></select></div>' +
         '<button class="btn pri blk" data-act="bt" id="bt-go">' + Q.t("run") + '</button><pre class="out" id="bt-out" style="display:none"></pre></div></div>' +
-        '<div class="sec">' + Q.head("cpu", Q.t("autotune"), null) + '<div class="card"><div class="mu" style="font-size:12.5px">' + Q.esc(Q.t("tune_x")) + '</div><button class="btn pri blk" data-act="tune" id="at-go">' + Q.t("autotune") + "</button></div></div>" +
+        '<div class="sec">' + Q.head("cpu", Q.t("autotune"), null) + '<div class="card"><div class="mu" style="font-size:12.5px">' + Q.esc(Q.t("tune_x")) + '</div><button class="btn pri blk" data-act="tune" id="at-go">' + Q.t("autotune") + "</button>" +
+        '<button class="btn blk" data-act="tune-revert">' + Q.t("tune_revert") + "</button></div></div>" +
         '<div class="card"><div class="kv" style="margin-top:0">' + kv(Q.t("version"), '<span id="tl-ver">-</span>') + kv(Q.t("language"), Q.S.lang.toUpperCase()) + "</div></div>";
       root.onclick = function (e) {
         var b = e.target.closest ? e.target.closest("[data-act]") : null;
@@ -20,6 +21,7 @@
         var a = b.getAttribute("data-act");
         if (a === "bt") V.tools.backtest();
         if (a === "tune") V.tools.tune();
+        if (a === "tune-revert") V.tools.revertTune();
       };
     },
     load: async function () { await Q.every("sys", 20000, async function () { Q.S.sys = await Q.api("/api/pro/system"); }); },
@@ -67,11 +69,25 @@
         var r = await Q.api("/api/auto_tune?symbol=BTCUSDT", { method: "POST" });
         if (r.success) {
           var b = r.best_params;
-          Q.sheet(Q.t("tune_ok"), b.strategy + " | RSI " + b.RSI + " | EMA " + b.EMA + "\n" + Q.t("trades") + ": " + r.trades + " | " + Q.t("net") + ": " + Q.sg(r.return_pct) + "%\n" + (r.note || ""));
-          Q.S.sys = null; Q._last.sys = 0;
+          Q.sheet(Q.t("tune_ok"), b.strategy + " | RSI " + b.RSI + " | EMA " + b.EMA + "\n" + Q.t("trades") + ": " + r.trades + " | " + Q.t("net") + ": " + Q.sg(r.return_pct) + "%\n\n" + (r.note || ""),
+            [{ label: Q.t("cancel") }, { label: Q.t("apply_tune"), kind: "pri", fn: function () { V.tools.applyTune(b); } }]);
         } else Q.sheet(Q.t("tune_fail"), r.error || "error");
       } catch (e) { Q.toast(e.message, "err"); }
       btn.disabled = false; btn.textContent = Q.t("autotune");
+    },
+    applyTune: async function (b) {
+      try {
+        var r = await Q.api("/api/auto_tune/apply?strategy=" + encodeURIComponent(b.strategy) + "&rsi=" + b.RSI + "&ema=" + b.EMA, { method: "POST" });
+        if (r.success) { Q.toast(Q.t("tune_applied")); Q.S.sys = null; Q._last.sys = 0; await Q.refresh(); }
+        else Q.toast(r.error || "error", "err");
+      } catch (e) { Q.toast(e.message, "err"); }
+    },
+    revertTune: async function () {
+      try {
+        var r = await Q.api("/api/auto_tune/revert", { method: "POST" });
+        if (r.success) { Q.toast(r.was_active ? Q.t("tune_reverted") : Q.t("tune_not_active")); Q.S.sys = null; Q._last.sys = 0; await Q.refresh(); }
+        else Q.toast(r.error || "error", "err");
+      } catch (e) { Q.toast(e.message, "err"); }
     }
   };
   (window.__mods = window.__mods || []).push("tools");
