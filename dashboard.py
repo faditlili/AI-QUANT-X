@@ -925,8 +925,23 @@ async def run_backtest_api(request: Request, symbol: str = "BTCUSDT", strategy: 
     finally: _bt_running = False
 @router.post("/api/auto_tune")
 async def api_auto_tune(request: Request, symbol: str = "BTCUSDT"):
+    # Advisory only: searches and returns a recommendation. The live engine is never touched here — see
+    # /api/auto_tune/apply, which the dashboard and Telegram only call from a second, explicit "Apply" action
+    # after the person has seen this recommendation.
     symbol = symbol.upper()
     if not _SYMBOL_RE.fullmatch(symbol): return JSONResponse({"success": False, "error": "Invalid symbol"}, status_code=400)
     try:
         engine = _engine(request); return await run_auto_tune(request.app.state.db, engine.market, symbol)
+    except Exception as e: return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+@router.post("/api/auto_tune/apply")
+async def api_auto_tune_apply(request: Request, strategy: str, rsi: int, ema: int):
+    try:
+        from optimizer import apply_auto_tune
+        return apply_auto_tune(request.app.state.db, strategy, rsi, ema)
+    except Exception as e: return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+@router.post("/api/auto_tune/revert")
+async def api_auto_tune_revert(request: Request):
+    try:
+        from optimizer import revert_auto_tune
+        return revert_auto_tune(request.app.state.db)
     except Exception as e: return JSONResponse({"success": False, "error": str(e)}, status_code=500)
