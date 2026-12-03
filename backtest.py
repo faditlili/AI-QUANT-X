@@ -95,6 +95,17 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
     initial = float(initial_balance or config.INITIAL_BALANCE)
     fee_r = accounting.fee_rate(source, fee)
     slip_bps = config.SLIPPAGE_BPS if slippage_bps is None else slippage_bps
+    # The liquidity model only engages when the caller left slippage_bps at its default — an EXPLICIT override
+    # (as several existing tests pass, to get an exact deterministic flat value) is still honoured literally.
+    liquidity_on = config.LIQUIDITY_SLIPPAGE_ENABLED and slippage_bps is None
+
+    def slip_at(s, i):
+        """Liquidity-scaled slippage (bps) for symbol s at bar i, using only volume known up to bar i-1."""
+        if not liquidity_on:
+            return slip_bps
+        qv24 = A[s]["qv24"]
+        idx = max(0, min(i - 1, len(qv24) - 1))
+        return accounting.liquidity_slippage_bps(qv24[idx], base_bps=slip_bps)
     trailing = config.TRAILING_ENABLED if trailing is None else trailing
     alloc_pct = config.MAX_ALLOCATION_PCT if alloc_pct is None else alloc_pct
     lev = (config.FUTURES_LEVERAGE if leverage is None else leverage) if source == "futures" else 1.0
@@ -105,11 +116,16 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
     n = len(first)
     ts = first["timestamp"].values.astype("int64")
     base_ms = int(np.median(np.diff(ts)))
+    qv_window = max(1, round(24 * 3600000 / base_ms))   # candles making up ~24h, whatever the timeframe is
     A = {}
     for s, ind in inds.items():
+        # close*volume approximates the USDT quote volume historical candles do not carry exactly; good enough
+        # for a slippage ESTIMATE, not a claim of the exact traded value. Rolling over the trailing window only
+        # (no centering) so index i-1 never includes bar i or later — no look-ahead.
+        qv24 = (ind["close"] * ind["volume"]).rolling(qv_window, min_periods=1).sum().values
         A[s] = {"op": ind["open"].values, "hi": ind["high"].values, "lo": ind["low"].values, "cl": ind["close"].values,
                 "atr": ind["atr"].values, "htf": _htf_directions(ind, ts, base_ms),
-                "va": volume_anomaly_series(ind), "ind": ind}
+                "va": volume_anomaly_series(ind), "ind": ind, "qv24": qv24}
     compass = None
     if config.USE_BTC_COMPASS and all(d in inds for d in config.DIRECTION_SYMBOLS):
         dd = [_directions(inds[d]) for d in config.DIRECTION_SYMBOLS]
@@ -143,7 +159,7 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
 
     def finish(p, i, raw_exit, reason, raw=False):
         nonlocal cash, loss_streak, blocked_until
-        exit_price = raw_exit if raw else accounting.exit_fill(raw_exit, p["side"], slip_bps)
+        exit_price = raw_exit if raw else accounting.exit_fill(raw_exit, p["side"], slip_at(p["symbol"], i))
         gross = accounting.gross_pnl(p["side"], p["entry_price"], exit_price, p["quantity"])
         exit_fee = exit_price * p["quantity"] * fee_r
         cash += p["margin_used"] + gross - exit_fee
@@ -175,7 +191,7 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
         qty = p["quantity"] * config.SCALE_OUT_PCT
         if qty <= 0 or qty >= p["quantity"]:
             return
-        exit_price = accounting.exit_fill(level, p["side"], slip_bps)
+        exit_price = accounting.exit_fill(level, p["side"], slip_at(p["symbol"], i))
         frac = qty / p["quantity"]
         gross = accounting.gross_pnl(p["side"], p["entry_price"], exit_price, qty)
         fee_leg = exit_price * qty * fee_r
@@ -187,7 +203,7 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
         p["opening_fee"] -= open_part
         p["margin_used"] -= margin_part
         p["scale_out_done"] = True
-        p["pending_stop"] = breakeven_stop(p["side"], p["entry_price"], fee_r, slip_bps)
+        p["pending_stop"] = breakeven_stop(p["side"], p["entry_price"], fee_r, slip_at(p["symbol"], i))
 
     for i in range(warmup, n):
         # --- 1. enter pending signals at this bar's OPEN ------------------------------------------
@@ -201,17 +217,17 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
                 if i < blocked_until or i < dd_until or i < pair_lock.get(s, -1) or i < strat_block.get(sig["strategy"], -1):
                     continue
                 side = sig["side"]
-                entry = accounting.entry_fill(A[s]["op"][i], side, slip_bps)
+                entry = accounting.entry_fill(A[s]["op"][i], side, slip_at(s, i))
                 stop_dist = sig["atr"] * sig["stop_mult"]
                 sign = accounting.side_sign(side)
                 stop, target = entry - sign * stop_dist, entry + sign * stop_dist * sig["rr"]
                 if stop <= 0 or stop_dist * sig["rr"] / entry * 100 < config.MIN_TARGET_PCT:
                     continue
-                cap_left = max(0.0, accounting.portfolio_risk_cap(eq) - accounting.total_open_risk(positions, fee_r, slip_bps))
+                cap_left = max(0.0, accounting.portfolio_risk_cap(eq) - sum(accounting.position_open_risk(op, fee_r, slip_at(op["symbol"], i)) for op in positions))
                 sized, why = accounting.size_position(
                     equity=eq, cash=cash, entry=entry, stop=stop, side=side, source=source,
                     risk_budget=min(eq * risk_budget_pct / 100, cap_left), leverage=lev, alloc_pct=alloc_pct,
-                    fee=fee_r, slippage_bps=slip_bps)
+                    fee=fee_r, slippage_bps=slip_at(s, i))
                 if not sized:
                     continue
                 liq = sized["liquidation_price"]
@@ -236,7 +252,7 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
                 eq = equity_at(i, lambda p: A[p["symbol"]]["cl"][i - 1])
             pending = []
             if positions and eq > 0:
-                max_risk_pct = max(max_risk_pct, accounting.total_open_risk(positions, fee_r, slip_bps) / eq * 100)
+                max_risk_pct = max(max_risk_pct, sum(accounting.position_open_risk(op, fee_r, slip_at(op["symbol"], i)) for op in positions) / eq * 100)
                 max_conc = max(max_conc, len(positions))
 
         # --- 2. manage open positions on this bar -------------------------------------------------
@@ -297,7 +313,7 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
         mtm = equity_at(i, lambda p: A[p["symbol"]]["cl"][i])
         curve.append(mtm)
         if positions and mtm > 0:
-            max_risk_pct = max(max_risk_pct, accounting.total_open_risk(positions, fee_r, slip_bps) / mtm * 100)
+            max_risk_pct = max(max_risk_pct, sum(accounting.position_open_risk(op, fee_r, slip_at(op["symbol"], i)) for op in positions) / mtm * 100)
             max_conc = max(max_conc, len(positions))
         k = int(ts[i] // 86400000)
         if k != day_key:
@@ -328,7 +344,7 @@ def run_portfolio_backtest(frames, strategies=None, source="futures", initial_ba
     report = build_report(trades, np.array(curve), initial, first, warmup, base_ms, bars_in_trade, strategies)
     report["symbols"] = symbols
     report["source"] = source
-    report["assumptions"] = {"intrabar": INTRABAR_POLICY, "fee_rate": fee_r, "slippage_bps": slip_bps,
+    report["assumptions"] = {"intrabar": INTRABAR_POLICY, "fee_rate": fee_r, "slippage_bps": slip_bps, "liquidity_slippage_enabled": liquidity_on,
                              "leverage": lev, "funding_included": bool(fund),
                              "max_portfolio_risk_pct": min(config.MAX_PORTFOLIO_RISK_PCT, accounting.HARD_MAX_PORTFOLIO_RISK_PCT),
                              "max_open_positions": config.MAX_OPEN_POSITIONS}
