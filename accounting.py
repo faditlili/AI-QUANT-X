@@ -46,6 +46,33 @@ def fee_rate(source, fee=None):
     return config.fee_rate(source) if fee is None else fee
 
 
+def liquidity_slippage_bps(quote_volume_24h, base_bps=None):
+    """Slippage (bps) scaled by the SYMBOL'S OWN recent liquidity, instead of one flat number for every coin.
+
+    A real market order moves the price far more per dollar on a thin order book than on BTC/ETH. The old flat
+    SLIPPAGE_BPS treated a $50B/day market and a $5M/day micro-cap identically, which quietly made thin-coin
+    trades look more profitable than real execution would be in both paper trading and the backtester (the
+    cheapest-priced coins, which also tend to be the thinnest, showed the best average P&L in /tiers — partly a
+    real finding, partly this very model being too kind to them).
+
+    `quote_volume_24h` is the trailing ~24h USDT-denominated volume (exact from a live ticker; a close*volume
+    rolling-sum proxy in the backtester, since historical candles do not carry the exact quote volume). Unknown
+    volume (None, NaN, negative -- i.e. "we simply don't have this data point") falls back to base_bps
+    UNSCALED, i.e. the exact value every caller already used before this model existed: a live situation
+    or a test that does not supply a volume keeps the old behaviour, rather than being silently penalised
+    for a missing data point as if it were a known-thin market. Only an ACTUAL low reading is scaled up.
+    The result is always a bounded multiple of base_bps, so this stays an estimate, not a claim of measured
+    fills, and can never make slippage zero or (for a real reading) unbounded.
+    """
+    base = config.SLIPPAGE_BPS if base_bps is None else base_bps
+    if not config.LIQUIDITY_SLIPPAGE_ENABLED or not is_valid_number(quote_volume_24h) or quote_volume_24h < 0:
+        return base   # not enabled, or we simply don't have this data point: use the old flat behaviour as-is
+    for minimum, multiplier in config.LIQUIDITY_VOLUME_TIERS:
+        if quote_volume_24h >= minimum:
+            return base * multiplier
+    return base * config.LIQUIDITY_VOLUME_TIERS[-1][1]   # unreachable while the last tier's minimum is 0
+
+
 def entry_fill(price, side, slippage_bps=None):
     """Market entry: slippage always makes the fill worse for the trader."""
     return price * (1 + side_sign(side) * slip_rate(slippage_bps))
