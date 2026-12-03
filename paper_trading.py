@@ -44,7 +44,7 @@ class PaperTrader:
 
     # ------------------------------------------------------------------ open
     def open_position(self, symbol, price, atr, side="LONG", source="futures", metadata=None,
-                      stop_mult=None, rr=None, strategy=None, rules=None):
+                      stop_mult=None, rr=None, strategy=None, rules=None, symbol_volume=None):
         try:
             price, atr = float(price), float(atr)
         except (TypeError, ValueError):
@@ -53,7 +53,7 @@ class PaperTrader:
         # BEGIN IMMEDIATE transaction, so even a second connection/process cannot overshoot the limits.
         with self.db.lock:
             sized, reason = self.risk.calculate_position_size(symbol, source, side, price, atr, stop_mult, rr,
-                                                              strategy or "trend", rules)
+                                                              strategy or "trend", rules, symbol_volume=symbol_volume)
             if not sized:
                 return {"success": False, "reason": reason}
             meta = {**(metadata or {}), "strategy": strategy}
@@ -72,8 +72,9 @@ class PaperTrader:
                 return {"success": False, "reason": str(exc)}
 
     # ------------------------------------------------------------------ close
-    def close_position(self, pid, price, reason="MANUAL", raw_exit=False):
-        """Close at `price` (+ adverse slippage unless raw_exit, used for liquidation fills)."""
+    def close_position(self, pid, price, reason="MANUAL", raw_exit=False, symbol_volume=None):
+        """Close at `price` (+ adverse slippage unless raw_exit, used for liquidation fills). `symbol_volume`
+        scales that slippage to the symbol's own liquidity, same as open_position()."""
         pos = self.db.get_position(pid)
         if not pos or pos["status"] != "OPEN":
             return None
@@ -81,7 +82,8 @@ class PaperTrader:
         if not accounting.is_valid_price(price):
             log.warning("Refusing to close %s at invalid price %r", pid, price)
             return None
-        exit_price = price if raw_exit else accounting.exit_fill(price, pos["side"])
+        slippage_bps = accounting.liquidity_slippage_bps(symbol_volume)
+        exit_price = price if raw_exit else accounting.exit_fill(price, pos["side"], slippage_bps)
         fee = exit_price * pos["quantity"] * config.fee_rate(pos["source"])
         row = self.db.close_position(pid, exit_price, reason, fee)
         lock_min = getattr(config, "PAIR_LOCK_AFTER_STOPLOSS_MIN", 0)
@@ -90,7 +92,7 @@ class PaperTrader:
         return row
 
     # ------------------------------------------------------------------ monitoring
-    def _scale_out(self, pos, price):
+    def _scale_out(self, pos, price, symbol_volume=None):
         sign = accounting.side_sign(pos["side"])
         unit_r = abs(pos["entry_price"] - (pos["initial_stop"] or pos["stop_price"]))
         if unit_r <= 0 or (price - pos["entry_price"]) * sign / unit_r < config.SCALE_OUT_R:
@@ -102,7 +104,7 @@ class PaperTrader:
             return pos
         if qty * price < max(config.MIN_NOTIONAL_USDT, rules.get("min_notional") or 0):
             return pos
-        exit_price = accounting.exit_fill(price, pos["side"])
+        exit_price = accounting.exit_fill(price, pos["side"], accounting.liquidity_slippage_bps(symbol_volume))
         fee = exit_price * qty * config.fee_rate(pos["source"])
         updated = self.db.partial_close(pos["id"], exit_price, qty, f"SCALE_OUT_{config.SCALE_OUT_R}R", fee)
         if not updated:
@@ -114,6 +116,8 @@ class PaperTrader:
         return updated
 
     def update_market_prices(self, prices, source=None):
+        """`prices[symbol]` may optionally carry "quote_volume" (24h USDT volume) to scale exit slippage to that
+        symbol's own liquidity; omitted or invalid falls back to the flat configured default."""
         closed = []
         for pos in self.db.get_open_positions():
             if source and pos["source"] != source:
@@ -127,6 +131,7 @@ class PaperTrader:
                 continue
             if not accounting.is_valid_price(price):
                 continue
+            symbol_volume = item.get("quote_volume")
             self.db.mark_position(pos["id"], price)
             long_ = pos["side"] == "LONG"
             liq = pos.get("liquidation_price")
@@ -135,7 +140,7 @@ class PaperTrader:
 
             # 1) exits are evaluated against the stop that was in force BEFORE this tick
             if pos["source"] == "futures" and liq and ((long_ and price <= liq) or (not long_ and price >= liq)):
-                row = self.close_position(pos["id"], liq, "LIQUIDATION", raw_exit=True)
+                row = self.close_position(pos["id"], liq, "LIQUIDATION", raw_exit=True)   # raw_exit: no slippage applied anyway
                 if row:
                     closed.append(row)
                 continue
@@ -145,14 +150,14 @@ class PaperTrader:
             elif (long_ and price >= pos["target_price"]) or (not long_ and price <= pos["target_price"]):
                 hit = "TAKE_PROFIT"
             if hit:
-                row = self.close_position(pos["id"], price, hit)
+                row = self.close_position(pos["id"], price, hit, symbol_volume=symbol_volume)
                 if row:
                     closed.append(row)
                 continue
 
             # 2) partial profit, then ratchet the stop
             if config.SCALE_OUT_ENABLED and not pos.get("scale_out_done"):
-                pos = self._scale_out(pos, price)
+                pos = self._scale_out(pos, price, symbol_volume=symbol_volume)
             new_stop = next_stop(pos["side"], pos["entry_price"], pos.get("initial_stop"), pos["stop_price"], price,
                                  fee=config.fee_rate(pos["source"]))
             if abs(new_stop - pos["stop_price"]) > 1e-12:
