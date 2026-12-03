@@ -142,7 +142,9 @@ class Backtest(unittest.TestCase):
             self.assertGreater(free["final"], paid["final"])
 
     def test_trades_enter_at_next_open_with_adverse_slippage(self):
-        r = run_backtest(self.df)
+        # An explicit slippage_bps bypasses the liquidity model (see test_liquidity_slippage.py for that), so
+        # this test can check the entry-fill FORMULA itself in isolation, with a known, fixed slippage value.
+        r = run_backtest(self.df, slippage_bps=config.SLIPPAGE_BPS)
         self.assertGreater(r["trades"], 0, "fixture must trade")
         for t in r["trade_list"][:30]:
             bar_open = self.df["open"].iloc[t["entry_idx"]] if t["entry_idx"] < len(self.df) else None
