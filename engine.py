@@ -52,6 +52,8 @@ class Engine:
         self._started_at = time.monotonic()
         self._price_fail_since = None
         self._alerted_outage = False
+        self._volume_cache = {}   # {source: {symbol: 24h_quote_volume}}, refreshed each scan cycle; used only
+                                   # to pick a liquidity-aware slippage estimate, never on the hot price path
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self):
@@ -247,10 +249,11 @@ class Engine:
             log.warning("Symbol rules unavailable %s/%s: %s", source, symbol, exc)
             rules = None
 
+        symbol_volume = macro_ctx.get("tickers", {}).get(symbol, {}).get("quote_volume")
         opened = self.trader.open_position(
             symbol, entry_price, primary["atr"], result["side"], source,
             {"score": result["score"], "timeframes": dirs, "regime": result["regime"], "atr": primary["atr"], "ml_prob": ml_prob},
-            stop_mult=result["stop_mult"], rr=result["rr"], strategy=result["strategy"], rules=rules)
+            stop_mult=result["stop_mult"], rr=result["rr"], strategy=result["strategy"], rules=rules, symbol_volume=symbol_volume)
         if not opened.get("success"):
             if opened.get("reason") != "Duplicate open position":
                 self._hold(symbol, source, result["score"], f"Not opened: {opened.get('reason')}")
@@ -335,7 +338,8 @@ class Engine:
         for p in open_positions:
             price = await self._live_price(p["symbol"], p["source"], cache)
             if price:
-                by_source.setdefault(p["source"], {})[p["symbol"]] = {"last_price": price}
+                volume = self._volume_cache.get(p["source"], {}).get(p["symbol"])
+                by_source.setdefault(p["source"], {})[p["symbol"]] = {"last_price": price, "quote_volume": volume}
             else:
                 missing += 1
         if missing == len(open_positions):
@@ -395,6 +399,8 @@ class Engine:
                     self.compass[source] = compass
                 macro_ctx = {"fng": fng, "breadth": breadth, "compass": compass}
                 tickers = await self.market.get_tickers_24h(source)
+                self._volume_cache[source] = {sym: t.get("quote_volume") for sym, t in tickers.items()}
+                macro_ctx["tickers"] = tickers
                 await self._flush_events(self.trader.update_market_prices(tickers, source))
                 if self.paused:
                     continue
