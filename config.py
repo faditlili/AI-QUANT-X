@@ -70,6 +70,19 @@ PRIMARY_TIMEFRAME = "1h"
 KLINE_LIMIT = 200
 MIN_CANDLES_REQUIRED = 60
 MIN_24H_VOLUME_USDT = _float("MIN_24H_VOLUME_USDT", "5000000")
+
+# Liquidity-aware slippage: scales SLIPPAGE_BPS by the symbol's own 24h USDT volume instead of using one flat
+# number for every coin (a $50M/day market and a $5M/day micro-cap do not fill the same way). Tiers are sorted
+# highest volume first; the first one the symbol's volume clears wins. Deliberately coarse/conservative bands —
+# this is a model, not measured fills. Set LIQUIDITY_SLIPPAGE_ENABLED=false to go back to the old flat behaviour.
+LIQUIDITY_SLIPPAGE_ENABLED = _bool("LIQUIDITY_SLIPPAGE_ENABLED", True)
+LIQUIDITY_VOLUME_TIERS = (
+    (200_000_000, 0.6),   # BTC/ETH-class majors: real spreads are typically tighter than the old flat default
+    (20_000_000, 1.0),    # roughly what the old flat SLIPPAGE_BPS already assumed
+    (5_000_000, 2.0),     # near MIN_24H_VOLUME_USDT, the live scanner's own minimum
+    (1_000_000, 4.0),
+    (0, 8.0),             # thin markets, or symbols only reachable in a manual/backtest run below the live floor
+)
 MAX_SYMBOLS_TO_SCAN = _int("MAX_SYMBOLS_TO_SCAN", "50")
 EXCLUDED_SYMBOLS = set()
 EXCLUDED_KEYWORDS = ("UPUSDT", "DOWNUSDT", "BULLUSDT", "BEARUSDT")
@@ -279,6 +292,9 @@ def validate_config():
         raise ValueError("Directional heat must be in (0, MAX_TOTAL_HEAT_PCT].")
     if not 0 < AUTOTUNE_TEST_FRACTION < 0.6:
         raise ValueError("AUTOTUNE_TEST_FRACTION must be in (0, 0.6).")
+    tiers = LIQUIDITY_VOLUME_TIERS
+    if any(tiers[i][0] <= tiers[i + 1][0] for i in range(len(tiers) - 1)) or tiers[-1][0] != 0 or any(m <= 0 for _, m in tiers):
+        raise ValueError("LIQUIDITY_VOLUME_TIERS must be sorted by strictly decreasing volume, end at 0, and use positive multipliers")
     for name, low, high in _LIMITS:
         value = globals()[name]
         if not (low <= value <= high):          # also rejects NaN
