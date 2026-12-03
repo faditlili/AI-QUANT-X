@@ -63,9 +63,12 @@ class RiskManager:
 
     # --- sizing -----------------------------------------------------------------
     def calculate_position_size(self, symbol, source, side, price, atr, stop_mult=None, rr=None,
-                                strategy="trend", rules=None):
+                                strategy="trend", rules=None, symbol_volume=None):
         """Size a trade. `price` is the signal/live price; slippage is applied here so the stop,
-        target, quantity and risk are all computed from the EXPECTED FILL, exactly like the DB records them."""
+        target, quantity and risk are all computed from the EXPECTED FILL, exactly like the DB records them.
+        `symbol_volume` (24h USDT volume) scales that slippage to the symbol's own liquidity; omit it to fall
+        back to the flat configured default (see accounting.liquidity_slippage_bps)."""
+        slippage_bps = accounting.liquidity_slippage_bps(symbol_volume)
         if source not in ("spot", "futures") or side not in ("LONG", "SHORT"):
             return None, "Invalid market or side"
         if source == "spot" and side == "SHORT":
@@ -99,7 +102,7 @@ class RiskManager:
             return None, "Target too small vs. costs"
 
         sign = accounting.side_sign(side)
-        entry = accounting.entry_fill(price, side)
+        entry = accounting.entry_fill(price, side, slippage_bps)
         stop = entry - sign * stop_dist
         target = entry + sign * stop_dist * rr
         if stop <= 0:
@@ -113,7 +116,7 @@ class RiskManager:
         lev = config.FUTURES_LEVERAGE if source == "futures" else 1.0
         sized, reason = accounting.size_position(
             equity=p["equity"], cash=p["cash_balance"], entry=entry, stop=stop, side=side, source=source,
-            risk_budget=budget, leverage=lev, rules=rules)
+            risk_budget=budget, leverage=lev, rules=rules, slippage_bps=slippage_bps)
         if not sized:
             return None, reason
         liq = sized["liquidation_price"]
